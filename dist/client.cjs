@@ -497,6 +497,9 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 	const triggerRef = (0, react.useRef)(null);
 	const menuRef = (0, react.useRef)(null);
 	const [menuPos, setMenuPos] = (0, react.useState)(null);
+	const [providerSearchOpen, setProviderSearchOpen] = (0, react.useState)(false);
+	const [providerSearch, setProviderSearch] = (0, react.useState)("");
+	const providerSearchRef = (0, react.useRef)(null);
 	const effortTriggerRef = (0, react.useRef)(null);
 	const itemRefs = (0, react.useRef)([]);
 	const id = (0, react.useId)();
@@ -681,8 +684,13 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 	});
 	itemRefs.current = [];
 	let itemIndex = 0;
-	const activeProviderId = pane.startsWith("model:") ? pane.slice("model:".length) : state.current?.provider ?? state.groups[0]?.id;
-	const activeGroup = state.groups.find((group) => group.id === activeProviderId);
+	const filteredGroups = providerSearch.trim() === "" ? state.groups : state.groups.filter((group) => group.name.toLocaleLowerCase().includes(providerSearch.trim().toLocaleLowerCase()));
+	const preferredProviderId = pane.startsWith("model:") ? pane.slice("model:".length) : state.current?.provider ?? state.groups[0]?.id;
+	const activeGroup = filteredGroups.find((group) => group.id === preferredProviderId) ?? filteredGroups[0];
+	const activeProviderId = activeGroup?.id;
+	(0, react.useEffect)(() => {
+		if (providerSearchOpen) providerSearchRef.current?.focus();
+	}, [providerSearchOpen]);
 	const modelEffortLabel = (model) => {
 		const r = model.reasoning;
 		if (r === void 0) return t("effort.placeholder");
@@ -790,11 +798,11 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 						className: "personal-model-columns",
 						style: { display: "grid", gridTemplateColumns: "minmax(0, 40%) minmax(0, 1fr)", gridTemplateRows: "28px minmax(0, 1fr)", width: "100%", height: "100%", minHeight: 0, overflow: "hidden" },
 						children: [
-							(0, react_jsx_runtime.jsx)("div", { style: { gridColumn: 1, gridRow: 1, padding: "4px 6px", fontSize: 12 }, children: t("menu.provider") }),
+							(0, react_jsx_runtime.jsxs)("div", { style: { gridColumn: 1, gridRow: 1, padding: "2px 4px", fontSize: 12, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }, children: [providerSearchOpen ? (0, react_jsx_runtime.jsx)("input", { ref: providerSearchRef, type: "search", value: providerSearch, "aria-label": t("provider.search"), placeholder: t("provider.search"), onChange: (event) => setProviderSearch(event.target.value), onKeyDown: (event) => { if (event.key === "Escape") { setProviderSearch(""); setProviderSearchOpen(false); } }, style: { minWidth: 0, width: "100%", height: 24, boxSizing: "border-box", border: "1px solid var(--dsw-alias-border-l1)", borderRadius: 6, padding: "0 6px", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)", font: "inherit" } }) : (0, react_jsx_runtime.jsx)("span", { children: t("menu.provider") }), (0, react_jsx_runtime.jsx)("button", { type: "button", "aria-label": providerSearchOpen ? t("action.closeSearch") : t("provider.search"), title: providerSearchOpen ? t("action.closeSearch") : t("provider.search"), onClick: () => { if (providerSearchOpen) { setProviderSearch(""); setProviderSearchOpen(false); } else setProviderSearchOpen(true); }, style: { flex: "none", width: 24, height: 24, display: "grid", placeItems: "center", padding: 0, border: 0, borderRadius: 6, color: "var(--dsw-alias-label-secondary)", background: "transparent", cursor: "pointer" }, children: providerSearchOpen ? (0, react_jsx_runtime.jsx)("span", { "aria-hidden": true, children: "×" }) : (0, react_jsx_runtime.jsx)("svg", { "aria-hidden": true, viewBox: "0 0 16 16", width: 14, height: 14, fill: "none", stroke: "currentColor", strokeWidth: 1.6, children: [(0, react_jsx_runtime.jsx)("circle", { cx: 6.8, cy: 6.8, r: 4.6 }), (0, react_jsx_runtime.jsx)("path", { d: "m10.2 10.2 3.2 3.2" })] }) })] }),
 							(0, react_jsx_runtime.jsxs)("div", {
 								style: { gridColumn: 1, gridRow: 2, minHeight: 0, overflowY: "auto", overflowX: "hidden", padding: "0 3px 2px 0" },
 								children: [
-									state.groups.map((group) => {
+									filteredGroups.map((group) => {
 										const providerSelected = state.current?.provider === group.id;
 										const providerActive = group.id === activeProviderId;
 										return (0, react_jsx_runtime.jsxs)("button", {
@@ -805,6 +813,7 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 											children: [(0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.optionCopy, style: { minWidth: 0 }, children: (0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.modelName, style: { whiteSpace: "normal", overflowWrap: "anywhere", textOverflow: "clip", lineHeight: "18px" }, children: group.name }) }), providerSelected && (0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.check, children: (0, react_jsx_runtime.jsx)(IconCheckOutlineRegular, {}) })]
 										}, group.id);
 									}),
+									filteredGroups.length === 0 && (0, react_jsx_runtime.jsx)("div", { className: ModelSelect_module_css_default.empty, style: { padding: "6px" }, children: t("provider.searchEmpty") }),
 									state.failures.map((failure) => (0, react_jsx_runtime.jsx)("div", { className: ModelSelect_module_css_default.warning, children: t("warning.groupLoad", { name: failure.name, message: failure.message }) }, failure.id))
 								]
 							}),
@@ -895,6 +904,8 @@ const zh = {
 	"trigger.ariaEffort": "选择模型，当前 {model}，推理等级 {effort}",
 	"menu.aria": "模型与推理等级",
 	"menu.provider": "供应商",
+	"provider.search": "搜索供应商",
+	"provider.searchEmpty": "没有匹配的供应商。",
 	"menu.model": "模型",
 	"effort.placeholder": "标准",
 	"effort.prefix": "推理等级：",
@@ -910,6 +921,7 @@ const zh = {
 	"status.loading": "正在刷新模型列表…",
 	"error.action": "模型操作失败：{message}",
 	"action.reload": "重新加载",
+	"action.closeSearch": "关闭搜索",
 	"warning.groupLoad": "{name} 加载失败：{message}",
 	"empty.models": "没有可用的模型。",
 	"blocked.composer": "当前模型不可用，请先选择模型",
@@ -928,6 +940,8 @@ const en = {
 	"trigger.ariaEffort": "Select model, current {model}, reasoning effort {effort}",
 	"menu.aria": "Model and reasoning effort",
 	"menu.provider": "Provider",
+	"provider.search": "Search providers",
+	"provider.searchEmpty": "No matching providers.",
 	"menu.model": "Model",
 	"effort.placeholder": "Standard",
 	"effort.prefix": "Effort: ",
@@ -943,6 +957,7 @@ const en = {
 	"status.loading": "Refreshing model list…",
 	"error.action": "Model operation failed: {message}",
 	"action.reload": "Reload",
+	"action.closeSearch": "Close search",
 	"warning.groupLoad": "{name} failed to load: {message}",
 	"empty.models": "No models available.",
 	"blocked.composer": "This model is unavailable — select one to continue",

@@ -1,6 +1,6 @@
 # dsh-personal-model-picker
 
-DSH（DeepSeek Harness）的**紧凑双栏模型选择器**：左栏供应商、右栏模型，鼠标悬停左栏即切换右栏；输入框旁的触发器同时显示当前模型与推理等级。
+DSH（DeepSeek Harness）的**紧凑双栏模型选择器**：左栏供应商、右栏模型，鼠标悬停左栏即切换右栏；供应商栏可搜索；输入框旁的触发器同时显示当前模型与推理等级。
 
 ![双栏模型选择器](assets/model-picker.png)
 
@@ -22,6 +22,7 @@ dsh plugin --profile web add github:JuYueYe/dsh-personal-model-picker
 | 4 | 推理等级 | 根菜单里的一行 | 触发器上直接显示当前值，展开为独立一栏 |
 | 5 | 与官方共存 | — | **互斥替换**：`cordis.patch.yml` 里 `disabled: true` 官方入口 + `insert` 本插件 |
 | 6 | 面板背景 | 玻璃质感：`--dsw-menu-surface-fill`（浅色 58% / 深色 45% 不透明）+ `backdrop-filter: blur(40px)` | **不透明**：`--dsw-alias-bg-layer-1`（浅色 `#fff` / 深色 `#232324`），后方内容不会透出来 |
+| 7 | 供应商查找 | 只能滚动浏览 | 点击供应商栏的放大镜，按名称筛选；支持中英文界面 |
 
 **没有改的部分**（与官方行为一致）：`/model` 命令照常可用；两个入口共用同一份 per-session 模型目录，从哪个入口改结果都一样；子代理会话一律不可选模型；目录加载失败时按供应商分组列出失败行并可重新加载。
 
@@ -31,7 +32,7 @@ dsh plugin --profile web add github:JuYueYe/dsh-personal-model-picker
 
 **版本与兼容**
 
-- 当前版本 `1.1.7`。包清单声明的目标宿主范围为 DSH `>=0.2.0-rc.2 <0.3.0-0`；已在核心 `0.2.0-rc.2`（官方桌面端 nightly）实测通过，其他版本仍需按实际宿主验证。原始改编基线为 `0.1.5-rc.2`。
+- 当前版本 `1.2.0`。包清单声明的目标宿主范围为 DSH `>=0.2.0-rc.2 <0.3.0-0`；已在核心 `0.2.0-rc.2`（官方桌面端 nightly）实测通过，其他版本仍需按实际宿主验证。原始改编基线为 `0.1.5-rc.2`。
 - 图标导出随核心版本改过名：0.1.5 时代是 `IconXxx14` / `IconXxx16`，`0.2.0-rc.2` 起统一为 `IconXxxRegular`。本插件按 `...Regular` 取名——名字对不上时图标取到 `undefined`，React 渲染 `<undefined />` 会抛错，座位项被槽机制除名（`abdicate`），表现为**模型入口整个消失**（而不是样式错乱）。换核时先核对 `@deepseek-ai/dsh-client-ui-primitives` 的实际导出。
 - 用词与官方对齐：`推理等级`（官方 `menu.effort`）。
 
@@ -70,6 +71,10 @@ pnpm update dsh-personal-model-picker
 停用该 bundle，或把它从 `dsh.profile.bundles` 移除，然后**重启宿主**，官方模型入口即恢复。本插件只禁用官方那一个 entry、不直接改官方文件，因此移除后不会留下需要手工修复的残留。
 
 ## 变更
+
+### 1.2.0 · 2026-11-07
+
+- 新增供应商搜索：点击供应商栏放大镜展开搜索框，按供应商名称筛选；支持中英文文案、键盘 Escape 关闭及无匹配提示。
 
 ### 1.1.7 · 2026-10-26
 
