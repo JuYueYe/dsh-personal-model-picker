@@ -1,9 +1,9 @@
 //#region lib/types/client/directory.js
 /** One session's shared directory controller; disposed with the session scope. */
 var ModelDirectory = class {
-	sessions;
+	remote;
 	sessionId;
-	available;
+	address;
 	catalog;
 	projected;
 	/** The shared snapshot both entries render from (uSES-safe store). */
@@ -22,16 +22,16 @@ var ModelDirectory = class {
 	unsubscribeCatalog;
 	unsubscribeSelection;
 	/**
-	* @param sessions - the session wire face (captured from the plugin's root connection).
+	* @param remote - the session wire face (captured from the plugin's root connection).
 	* @param sessionId - the owning session.
-	* @param available - whether this session may use Agent-bound model RPCs.
+	* @param address - whether this session may use Agent-bound model RPCs.
 	* @param catalog - Host-generation catalog shared by every Session.
 	* @param projected - durable model selection projected from Session history.
 	*/
-	constructor(sessions, sessionId, available, catalog, projected) {
-		this.sessions = sessions;
+	constructor(remote, sessionId, address, catalog, projected) {
+		this.remote = remote;
 		this.sessionId = sessionId;
-		this.available = available;
+		this.address = address;
 		this.catalog = catalog;
 		this.projected = projected;
 		this.unsubscribeCatalog = catalog.store.subscribe(() => {
@@ -67,12 +67,9 @@ var ModelDirectory = class {
 		});
 		let result;
 		try {
-			result = await this.sessions.selectModel({
-				sessionId: this.sessionId,
-				provider: selection.provider,
-				model: selection.model,
-				...selection.reasoningEffort === void 0 ? {} : { reasoningEffort: selection.reasoningEffort }
-			});
+			result = await (this.address() === void 0
+				? this.remote.session.selectModel({ sessionId: this.sessionId, ...selection })
+				: this.remote.subagents.selectModelByUser({ childSessionId: this.sessionId, ...selection }));
 		}
 		catch (error) {
 			// A transport-level rejection (connection reset, RPC timeout) must not leave the
@@ -122,7 +119,7 @@ var ModelDirectory = class {
 		this.unsubscribeCatalog();
 	}
 	assertAvailable() {
-		if (!this.available()) throw new Error("model selection is unavailable for addressed subagent sessions");
+		if (!modelSelectable(this.address())) throw new Error("model selection is unavailable for addressed subagent sessions");
 	}
 	syncInputs() {
 		if (this.disposed) return;
@@ -146,11 +143,11 @@ var ModelDirectory = class {
 			});
 			return;
 		}
-		const current = projected.next ?? catalog.value.default;
+		const current = projected.next ?? (this.address() === void 0 ? catalog.value.default : null) ?? null;
 		this.resolved = true;
 		this.store.set({
 			current,
-			routable: catalog.value.routableProviders.includes(current.provider),
+			routable: current !== null && catalog.value.groups.some(group => group.id === current.provider && group.models.some(model => model.id === current.model)),
 			groups: catalog.value.groups,
 			failures: catalog.value.failures,
 			status: this.store.getSnapshot().status === "selecting" ? "selecting" : "ready",

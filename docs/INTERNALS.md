@@ -12,7 +12,9 @@
 [ deepseek-v4-pro   标准  ▾ ]
 ```
 
-### 展开后的根菜单：两行
+### 根菜单与扩展项
+
+通过 conversation.input.model.options 加载宿主扩展。智能体团队协作等详情页使用 conversation.input.model.pane，按宿主传入的 key 显示。
 
 ```
 ┌────────────────────────────────┐
@@ -59,17 +61,17 @@
 
 ## 数据流
 
-- **目录来源**：`ctx.remote.session.modelCatalog()`。一个 Host generation 内最多加载一份，所有会话共享（`ModelCatalogDirectory`），并发调用复用同一次 in-flight 请求
-- **自动刷新**：`llm/adapters-updated`、`settings/document-updated`、`credentials/reference-updated`
+- **目录来源**：`ctx.remote.models.catalog()`。一个 Host generation 内最多加载一份，所有会话共享（`ModelCatalogDirectory`），并发调用复用同一次 in-flight 请求
+- **自动刷新**：`llm/models-updated`、`credentials/record-updated`、`llm/adapters-updated`、`settings/document-updated`、`credentials/reference-updated`
 - **重置**：`connection/reset` → `resetGeneration()`，并清空已连接会话的目录
 - **提交**：`ModelDirectory.select({ provider, model, reasoningEffort? })`，写入会话的持久投影帧
 - **行 id**：`${providerId}/${modelId}` 只作不透明 key，选回时按已加载数据查表，从不解析字符串
 
 ## 边界行为
 
-- **子代理会话不可选模型**：`sessions.subagentAddress(sessionId) !== undefined` 时 `available = false`，`/model` 与座位同时禁用
+- 可继续的子代理会话通过 remote.subagents.selectModelByUser 切换模型，其他子代理会话禁用选择器。
 - **目录加载失败**：按供应商分组列出失败行（可见但不可选），每行给出错误信息，另有「重新加载」
-- **模型不可用**：阻止输入框提交并提示（`blocked.composer`），由会话投影的 `routable === false` 驱动
+- **模型不可用**：根据供应商和模型 ID 判断可用性，提交限制由宿主管理
 - **过期响应**：目录刷新后，上一代 generation 的迟到响应会被丢弃
 
 ## 语言

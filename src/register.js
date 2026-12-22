@@ -51,13 +51,17 @@ function selectionOf(state, id) {
 /** Dictionary namespace owned by this plugin. */
 const NS = "model";
 /** Required services: the contribution registry, the seat's slot registry, locale, and the service's own faces. */
+function modelSelectable(address) {
+	return address === void 0 || address.mode === "continuable";
+}
 const inject = [
+	"uiResponsive",
 	"commandUi",
 	"locale",
 	"sessions",
 	"slots",
 	"remote",
-	"remote.session"
+	"remote.session", "remote.models", "remote.subagents"
 ];
 /**
 * Client plugin body: mount ModelDirectoryResolver, register the `model` dictionaries,
@@ -71,23 +75,25 @@ function apply(ctx) {
 		en
 	}), "dsh-personal-model-picker: dictionaries");
 	const t = ctx.locale.bind(NS);
-	ctx.plugin(ModelDirectoryResolver, { blockReason: () => t("blocked.composer") });
+	ctx.plugin(ModelDirectoryResolver);
 	ctx.inject(["commandUi", "modelDirectories"], (scope) => {
 		const command = scope.get("commandUi");
 		const models = scope.modelDirectories;
 		const sessions = scope.sessions;
 		scope.effect(() => command.register({
 			name: "model",
+			label: () => t("menu.model"),
+			icon: IconDataOutlineRegular,
 			description: () => t("command.description"),
-			available: (session) => sessions.subagentAddress(session.sessionId) === void 0,
+			available: (session) => modelSelectable(sessions.subagentAddress(session.sessionId)),
 			ui: {
 				kind: "popupSelect",
 				options: async (session) => {
-					if (sessions.subagentAddress(session.sessionId) !== void 0) throw new Error("model selection is unavailable for addressed subagent sessions");
+					if (!modelSelectable(sessions.subagentAddress(session.sessionId))) throw new Error("model selection is unavailable for addressed subagent sessions");
 					return optionsOf(await models.directoryFor(session.sessionId).load(), t);
 				},
 				onSelect: async (option, session) => {
-					if (sessions.subagentAddress(session.sessionId) !== void 0) throw new Error("model selection is unavailable for addressed subagent sessions");
+					if (!modelSelectable(sessions.subagentAddress(session.sessionId))) throw new Error("model selection is unavailable for addressed subagent sessions");
 					const directory = models.directoryFor(session.sessionId);
 					const selection = selectionOf(directory.store.getSnapshot(), option.id);
 					if (selection === void 0) throw new Error("this provider's catalog failed to load — pick a model from a loaded group");
@@ -102,9 +108,14 @@ function apply(ctx) {
 		scope.slots.inject("conversation.input.model", () => scope.slots.register({
 			name: "conversation.input.model",
 			locale: NS,
+			children: {
+				"conversation.input.model.label": { kind: "single", scope: "session", inline: true },
+				"conversation.input.model.options": { kind: "list", scope: "session" },
+				"conversation.input.model.pane": { kind: "keyed", scope: "session" }
+			},
 			inject: (sessionId) => {
 				const directory = models.directoryFor(sessionId);
-				const available = sessions.subagentAddress(sessionId) === void 0;
+				const available = modelSelectable(sessions.subagentAddress(sessionId));
 				return {
 					available,
 					directory: directory.store,

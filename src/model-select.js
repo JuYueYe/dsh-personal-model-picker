@@ -56,7 +56,9 @@ const MODEL_PANE_HEIGHT = 348;
 * store/verbs) + the standard locale seat.
 * @returns the trigger and, while open, the two-level menu.
 */
-function ModelSelect({ locked, available, directory, load, select, t }) {
+function ModelSelect({ locked, available, directory, load, select, t, renderSlot, useDocumentPortal }) {
+	const Portal = useDocumentPortal();
+	const [detail, setDetail] = (0, react.useState)(null);
 	const effortDisplayName = (value) => {
 		const key = EFFORT_LABEL_KEYS[String(value).toLowerCase()];
 		return key === void 0 ? value : t(key);
@@ -165,9 +167,8 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 		pane,
 		state
 	]);
-	if (!available) return null;
 	const show = () => {
-		setPane("model");
+		setPane("root");
 		setOpen(true);
 		reload();
 	};
@@ -178,10 +179,15 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 			triggerRef.current?.focus();
 		});
 	};
+	const controls = {
+		locked: locked || busy,
+		dismiss: () => close(true),
+		reportFailure: (text) => setToast({ seq: ++toastSeq.current, text })
+	};
 	const moveFocus = (offset) => {
 		// Disabled rows cannot take focus: skipping them keeps ArrowUp/Down responsive while
 		// a selection is in flight (every model row is disabled during `busy`).
-		const items = itemRefs.current.filter((item) => item !== null && !item.disabled);
+		const items = Array.from(menuRef.current?.querySelectorAll("button[role]:not(:disabled)") ?? []);
 		if (items.length === 0) return;
 		const active = items.findIndex((item) => item === document.activeElement);
 		items[(Math.max(active, 0) + offset + items.length) % items.length]?.focus();
@@ -265,6 +271,10 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 	(0, react.useEffect)(() => {
 		if (providerSearchOpen) providerSearchRef.current?.focus();
 	}, [providerSearchOpen]);
+	if (!available) return null;
+	const labelFor = (group, model, placement, selected) => renderSlot("conversation.input.model.label", {
+		provider: group.provider, model, placement, selected
+	}, { fallback: model.name ?? model.id });
 	const modelEffortLabel = (model) => {
 		const r = model.reasoning;
 		if (r === void 0) return t("effort.placeholder");
@@ -307,7 +317,7 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 					}),
 					(0, react_jsx_runtime.jsx)("span", {
 						className: ModelSelect_module_css_default.triggerLabel,
-						children: modelLabel
+						children: currentChoice ? labelFor(currentChoice.group, currentChoice.model, "trigger", true) : modelLabel
 					}),
 					(0, react_jsx_runtime.jsx)(IconChevronDownOutlineRegular, { className: clsx(ModelSelect_module_css_default.chevron, open && ModelSelect_module_css_default.chevronOpen) })
 				]
@@ -320,13 +330,13 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 				onClick: () => { if (open && pane === "effort") close(); else { setPane("effort"); setOpen(true); reload(); } },
 				children: [t("effort.prefix"), effortLabel ?? t("effort.providerDefault"), (0, react_jsx_runtime.jsx)(IconChevronDownOutlineRegular, {})]
 			}),
-			open && (0, react_dom.createPortal)((0, react_jsx_runtime.jsxs)("div", {
+			open && (0, react_jsx_runtime.jsx)(Portal, { children: (0, react_jsx_runtime.jsxs)("div", {
 				ref: menuRef,
 				id: `${id}-menu`,
 				className: ModelSelect_module_css_default.menu,
 				style: menuPos ?? MEASURE_STYLE,
 				role: "menu",
-				"aria-label": t("menu.aria"),
+				"aria-label": pane === "detail" ? detail.title : t("menu.aria"),
 				"aria-busy": state.status === "loading" || busy,
 				children: [
 					pane === "root" && (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [(0, react_jsx_runtime.jsxs)("button", {
@@ -344,7 +354,7 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 							}),
 							(0, react_jsx_runtime.jsx)("span", {
 								className: ModelSelect_module_css_default.cellValue,
-								children: modelLabel
+								children: currentChoice ? labelFor(currentChoice.group, currentChoice.model, "menu", true) : modelLabel
 							}),
 							(0, react_jsx_runtime.jsx)(IconChevronRightOutlineRegular, { className: ModelSelect_module_css_default.cellChevron })
 						]
@@ -368,6 +378,11 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 							(0, react_jsx_runtime.jsx)(IconChevronRightOutlineRegular, { className: ModelSelect_module_css_default.cellChevron })
 						]
 					})] }),
+					pane === "root" && renderSlot("conversation.input.model.options", {
+						...controls,
+						openPane: (next) => { setDetail(next); setPane("detail"); }
+					}),
+					pane === "detail" && renderSlot("conversation.input.model.pane", controls, { entryKey: detail.key }),
 					pane.startsWith("model") && (0, react_jsx_runtime.jsxs)("div", {
 						className: "personal-model-columns",
 						style: { display: "grid", gridTemplateColumns: "minmax(0, 40%) minmax(0, 1fr)", gridTemplateRows: "28px minmax(0, 1fr)", width: "100%", height: "100%", minHeight: 0, overflow: "hidden" },
@@ -402,7 +417,7 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 											const reasoningEffort = reasoningEffortForModel(state.current, activeGroup.id, model);
 											choose({ provider: activeGroup.id, model: model.id, ...reasoningEffort === void 0 ? {} : { reasoningEffort } });
 										},
-										children: [(0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.optionCopy, style: { display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: model.name ?? model.id }), (0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.check, children: selected ? (0, react_jsx_runtime.jsx)(IconCheckOutlineRegular, {}) : null })]
+										children: [(0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.optionCopy, style: { display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: labelFor(activeGroup, model, "option", selected) }), (0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.check, children: selected ? (0, react_jsx_runtime.jsx)(IconCheckOutlineRegular, {}) : null })]
 									}, model.id);
 								})]
 							})
@@ -441,7 +456,7 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 						})]
 					}, level.key))] })
 				]
-			}), document.body),
+			}) }),
 			toast !== null && (0, react_jsx_runtime.jsx)(Toast, {
 				text: toast.text,
 				icon: (0, react_jsx_runtime.jsx)(IconWarningOutlineRegular, {}),

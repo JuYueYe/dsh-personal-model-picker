@@ -3,8 +3,7 @@ let _deepseek_ai_cordis = require("@deepseek-ai/cordis");
 let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 let react_jsx_runtime = require("react/jsx-runtime");
 let react = require("react");
-let react_dom = require("react-dom");
-let _deepseek_ai_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+let _deepseek_ai_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives/client");
 
 //#region lib/types/client/catalog.js
 /** One Host-generation model catalog shared by every Session selector. */
@@ -20,7 +19,7 @@ var ModelCatalogDirectory = class {
 	generation = 0;
 	inflight;
 	/**
-	* @param ctx - the providing plugin's context, whose `remote.session`
+	* @param ctx - the providing plugin's context, whose `remote.models`
 	* namespace carries the Host-generation catalog.
 	*/
 	constructor(ctx) {
@@ -39,7 +38,7 @@ var ModelCatalogDirectory = class {
 			draft.status = "loading";
 			draft.error = null;
 		});
-		const operation = this.ctx.remote.session.modelCatalog().then((response) => {
+		const operation = this.ctx.remote.models.catalog().then((response) => {
 			if (!response.ok) throw new Error(`${response.error.code}: ${response.error.message}`);
 			if (generation === this.generation) this.store.set({
 				value: response.value,
@@ -89,9 +88,9 @@ var ModelCatalogDirectory = class {
 //#region lib/types/client/directory.js
 /** One session's shared directory controller; disposed with the session scope. */
 var ModelDirectory = class {
-	sessions;
+	remote;
 	sessionId;
-	available;
+	address;
 	catalog;
 	projected;
 	/** The shared snapshot both entries render from (uSES-safe store). */
@@ -110,16 +109,16 @@ var ModelDirectory = class {
 	unsubscribeCatalog;
 	unsubscribeSelection;
 	/**
-	* @param sessions - the session wire face (captured from the plugin's root connection).
+	* @param remote - the session wire face (captured from the plugin's root connection).
 	* @param sessionId - the owning session.
-	* @param available - whether this session may use Agent-bound model RPCs.
+	* @param address - whether this session may use Agent-bound model RPCs.
 	* @param catalog - Host-generation catalog shared by every Session.
 	* @param projected - durable model selection projected from Session history.
 	*/
-	constructor(sessions, sessionId, available, catalog, projected) {
-		this.sessions = sessions;
+	constructor(remote, sessionId, address, catalog, projected) {
+		this.remote = remote;
 		this.sessionId = sessionId;
-		this.available = available;
+		this.address = address;
 		this.catalog = catalog;
 		this.projected = projected;
 		this.unsubscribeCatalog = catalog.store.subscribe(() => {
@@ -155,12 +154,9 @@ var ModelDirectory = class {
 		});
 		let result;
 		try {
-			result = await this.sessions.selectModel({
-				sessionId: this.sessionId,
-				provider: selection.provider,
-				model: selection.model,
-				...selection.reasoningEffort === void 0 ? {} : { reasoningEffort: selection.reasoningEffort }
-			});
+			result = await (this.address() === void 0
+				? this.remote.session.selectModel({ sessionId: this.sessionId, ...selection })
+				: this.remote.subagents.selectModelByUser({ childSessionId: this.sessionId, ...selection }));
 		}
 		catch (error) {
 			// A transport-level rejection (connection reset, RPC timeout) must not leave the
@@ -210,7 +206,7 @@ var ModelDirectory = class {
 		this.unsubscribeCatalog();
 	}
 	assertAvailable() {
-		if (!this.available()) throw new Error("model selection is unavailable for addressed subagent sessions");
+		if (!modelSelectable(this.address())) throw new Error("model selection is unavailable for addressed subagent sessions");
 	}
 	syncInputs() {
 		if (this.disposed) return;
@@ -234,11 +230,11 @@ var ModelDirectory = class {
 			});
 			return;
 		}
-		const current = projected.next ?? catalog.value.default;
+		const current = projected.next ?? (this.address() === void 0 ? catalog.value.default : null) ?? null;
 		this.resolved = true;
 		this.store.set({
 			current,
-			routable: catalog.value.routableProviders.includes(current.provider),
+			routable: current !== null && catalog.value.groups.some(group => group.id === current.provider && group.models.some(model => model.id === current.model)),
 			groups: catalog.value.groups,
 			failures: catalog.value.failures,
 			status: this.store.getSnapshot().status === "selecting" ? "selecting" : "ready",
@@ -271,25 +267,20 @@ var ModelDirectoryResolver = class extends _deepseek_ai_cordis.Service {
 	static inject = [
 		"sessions",
 		"remote",
-		"remote.session"
+		"remote.session", "remote.models", "remote.subagents"
 	];
 	live = { directories: /* @__PURE__ */ new Map() };
 	catalog;
-	/** Localized composer-block copy; this plugin owns the string it raises. */
-	blockReason;
-	/**
-	* @param ctx - owning root context (the service registers itself as `models`).
-	* @param config - the bound translator for this plugin's own dictionary.
-	*/
-	constructor(ctx, config) {
+	constructor(ctx) {
 		super(ctx, "modelDirectories");
-		this.blockReason = config.blockReason;
 		this.catalog = new ModelCatalogDirectory(ctx);
 		this.catalog.load().catch(() => {});
 		ctx.on("connection/reset", () => {
 			this.catalog.resetGeneration();
 			for (const directory of this.live.directories.values()) directory.resetConnected();
 		});
+		ctx.remote.$on("llm/models-updated", () => this.catalog.refresh());
+		ctx.remote.$on("credentials/record-updated", () => this.catalog.refresh());
 		ctx.remote.$on("llm/adapters-updated", () => {
 			this.catalog.refresh();
 		});
@@ -308,32 +299,18 @@ var ModelDirectoryResolver = class extends _deepseek_ai_cordis.Service {
 	*/
 	directoryFor(sessionId) {
 		const { live } = this;
-		const existing = live.directories.get(sessionId);
-		if (existing !== void 0) return existing;
 		const sessions = this.ctx.sessions;
 		const actx = sessions.scope(sessionId);
 		if (actx === void 0) throw new Error(`dsh-personal-model-picker: session "${String(sessionId)}" resolved no scope`);
 		const binding = sessions.binding(sessionId);
 		if (binding === void 0) throw new Error(`dsh-personal-model-picker: session "${String(sessionId)}" resolved no binding`);
-		const directory = new ModelDirectory(this.ctx.remote.session, sessionId, () => sessions.subagentAddress(sessionId) === void 0, this.catalog, binding.session.projections.faceOf("modelSelection"));
-		live.directories.set(sessionId, directory);
-		const conversation = this.ctx.get("conversation");
-		if (conversation !== void 0) {
-			const publish = () => {
-				conversation.blocks.set(sessionId, directory.store.getSnapshot().routable === false ? { reason: this.blockReason() } : void 0);
-			};
-			publish();
-			actx.effect(() => {
-				const stop = directory.store.subscribe(publish);
-				return () => {
-					stop();
-					conversation.blocks.set(sessionId, void 0);
-				};
-			}, "dsh-personal-model-picker: composer block");
-		}
+		const existing = live.directories.get(binding);
+		if (existing !== void 0) return existing;
+		const directory = new ModelDirectory(this.ctx.remote, sessionId, () => sessions.subagentAddress(sessionId), this.catalog, binding.session.projections.faceOf("modelSelection"));
+		live.directories.set(binding, directory);
 		actx.effect(() => () => {
 			directory.dispose();
-			live.directories.delete(sessionId);
+			live.directories.delete(binding);
 		}, "dsh-personal-model-picker: session directory");
 		return directory;
 	}
@@ -482,7 +459,9 @@ const MODEL_PANE_HEIGHT = 348;
 * store/verbs) + the standard locale seat.
 * @returns the trigger and, while open, the two-level menu.
 */
-function ModelSelect({ locked, available, directory, load, select, t }) {
+function ModelSelect({ locked, available, directory, load, select, t, renderSlot, useDocumentPortal }) {
+	const Portal = useDocumentPortal();
+	const [detail, setDetail] = (0, react.useState)(null);
 	const effortDisplayName = (value) => {
 		const key = EFFORT_LABEL_KEYS[String(value).toLowerCase()];
 		return key === void 0 ? value : t(key);
@@ -591,9 +570,8 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 		pane,
 		state
 	]);
-	if (!available) return null;
 	const show = () => {
-		setPane("model");
+		setPane("root");
 		setOpen(true);
 		reload();
 	};
@@ -604,10 +582,15 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 			triggerRef.current?.focus();
 		});
 	};
+	const controls = {
+		locked: locked || busy,
+		dismiss: () => close(true),
+		reportFailure: (text) => setToast({ seq: ++toastSeq.current, text })
+	};
 	const moveFocus = (offset) => {
 		// Disabled rows cannot take focus: skipping them keeps ArrowUp/Down responsive while
 		// a selection is in flight (every model row is disabled during `busy`).
-		const items = itemRefs.current.filter((item) => item !== null && !item.disabled);
+		const items = Array.from(menuRef.current?.querySelectorAll("button[role]:not(:disabled)") ?? []);
 		if (items.length === 0) return;
 		const active = items.findIndex((item) => item === document.activeElement);
 		items[(Math.max(active, 0) + offset + items.length) % items.length]?.focus();
@@ -691,6 +674,10 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 	(0, react.useEffect)(() => {
 		if (providerSearchOpen) providerSearchRef.current?.focus();
 	}, [providerSearchOpen]);
+	if (!available) return null;
+	const labelFor = (group, model, placement, selected) => renderSlot("conversation.input.model.label", {
+		provider: group.provider, model, placement, selected
+	}, { fallback: model.name ?? model.id });
 	const modelEffortLabel = (model) => {
 		const r = model.reasoning;
 		if (r === void 0) return t("effort.placeholder");
@@ -733,7 +720,7 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 					}),
 					(0, react_jsx_runtime.jsx)("span", {
 						className: ModelSelect_module_css_default.triggerLabel,
-						children: modelLabel
+						children: currentChoice ? labelFor(currentChoice.group, currentChoice.model, "trigger", true) : modelLabel
 					}),
 					(0, react_jsx_runtime.jsx)(IconChevronDownOutlineRegular, { className: clsx(ModelSelect_module_css_default.chevron, open && ModelSelect_module_css_default.chevronOpen) })
 				]
@@ -746,13 +733,13 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 				onClick: () => { if (open && pane === "effort") close(); else { setPane("effort"); setOpen(true); reload(); } },
 				children: [t("effort.prefix"), effortLabel ?? t("effort.providerDefault"), (0, react_jsx_runtime.jsx)(IconChevronDownOutlineRegular, {})]
 			}),
-			open && (0, react_dom.createPortal)((0, react_jsx_runtime.jsxs)("div", {
+			open && (0, react_jsx_runtime.jsx)(Portal, { children: (0, react_jsx_runtime.jsxs)("div", {
 				ref: menuRef,
 				id: `${id}-menu`,
 				className: ModelSelect_module_css_default.menu,
 				style: menuPos ?? MEASURE_STYLE,
 				role: "menu",
-				"aria-label": t("menu.aria"),
+				"aria-label": pane === "detail" ? detail.title : t("menu.aria"),
 				"aria-busy": state.status === "loading" || busy,
 				children: [
 					pane === "root" && (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [(0, react_jsx_runtime.jsxs)("button", {
@@ -770,7 +757,7 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 							}),
 							(0, react_jsx_runtime.jsx)("span", {
 								className: ModelSelect_module_css_default.cellValue,
-								children: modelLabel
+								children: currentChoice ? labelFor(currentChoice.group, currentChoice.model, "menu", true) : modelLabel
 							}),
 							(0, react_jsx_runtime.jsx)(IconChevronRightOutlineRegular, { className: ModelSelect_module_css_default.cellChevron })
 						]
@@ -794,6 +781,11 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 							(0, react_jsx_runtime.jsx)(IconChevronRightOutlineRegular, { className: ModelSelect_module_css_default.cellChevron })
 						]
 					})] }),
+					pane === "root" && renderSlot("conversation.input.model.options", {
+						...controls,
+						openPane: (next) => { setDetail(next); setPane("detail"); }
+					}),
+					pane === "detail" && renderSlot("conversation.input.model.pane", controls, { entryKey: detail.key }),
 					pane.startsWith("model") && (0, react_jsx_runtime.jsxs)("div", {
 						className: "personal-model-columns",
 						style: { display: "grid", gridTemplateColumns: "minmax(0, 40%) minmax(0, 1fr)", gridTemplateRows: "28px minmax(0, 1fr)", width: "100%", height: "100%", minHeight: 0, overflow: "hidden" },
@@ -828,7 +820,7 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 											const reasoningEffort = reasoningEffortForModel(state.current, activeGroup.id, model);
 											choose({ provider: activeGroup.id, model: model.id, ...reasoningEffort === void 0 ? {} : { reasoningEffort } });
 										},
-										children: [(0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.optionCopy, style: { display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: model.name ?? model.id }), (0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.check, children: selected ? (0, react_jsx_runtime.jsx)(IconCheckOutlineRegular, {}) : null })]
+										children: [(0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.optionCopy, style: { display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: labelFor(activeGroup, model, "option", selected) }), (0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.check, children: selected ? (0, react_jsx_runtime.jsx)(IconCheckOutlineRegular, {}) : null })]
 									}, model.id);
 								})]
 							})
@@ -867,7 +859,7 @@ function ModelSelect({ locked, available, directory, load, select, t }) {
 						})]
 					}, level.key))] })
 				]
-			}), document.body),
+			}) }),
 			toast !== null && (0, react_jsx_runtime.jsx)(Toast, {
 				text: toast.text,
 				icon: (0, react_jsx_runtime.jsx)(IconWarningOutlineRegular, {}),
@@ -1018,13 +1010,17 @@ function selectionOf(state, id) {
 /** Dictionary namespace owned by this plugin. */
 const NS = "model";
 /** Required services: the contribution registry, the seat's slot registry, locale, and the service's own faces. */
+function modelSelectable(address) {
+	return address === void 0 || address.mode === "continuable";
+}
 const inject = [
+	"uiResponsive",
 	"commandUi",
 	"locale",
 	"sessions",
 	"slots",
 	"remote",
-	"remote.session"
+	"remote.session", "remote.models", "remote.subagents"
 ];
 /**
 * Client plugin body: mount ModelDirectoryResolver, register the `model` dictionaries,
@@ -1038,23 +1034,25 @@ function apply(ctx) {
 		en
 	}), "dsh-personal-model-picker: dictionaries");
 	const t = ctx.locale.bind(NS);
-	ctx.plugin(ModelDirectoryResolver, { blockReason: () => t("blocked.composer") });
+	ctx.plugin(ModelDirectoryResolver);
 	ctx.inject(["commandUi", "modelDirectories"], (scope) => {
 		const command = scope.get("commandUi");
 		const models = scope.modelDirectories;
 		const sessions = scope.sessions;
 		scope.effect(() => command.register({
 			name: "model",
+			label: () => t("menu.model"),
+			icon: IconDataOutlineRegular,
 			description: () => t("command.description"),
-			available: (session) => sessions.subagentAddress(session.sessionId) === void 0,
+			available: (session) => modelSelectable(sessions.subagentAddress(session.sessionId)),
 			ui: {
 				kind: "popupSelect",
 				options: async (session) => {
-					if (sessions.subagentAddress(session.sessionId) !== void 0) throw new Error("model selection is unavailable for addressed subagent sessions");
+					if (!modelSelectable(sessions.subagentAddress(session.sessionId))) throw new Error("model selection is unavailable for addressed subagent sessions");
 					return optionsOf(await models.directoryFor(session.sessionId).load(), t);
 				},
 				onSelect: async (option, session) => {
-					if (sessions.subagentAddress(session.sessionId) !== void 0) throw new Error("model selection is unavailable for addressed subagent sessions");
+					if (!modelSelectable(sessions.subagentAddress(session.sessionId))) throw new Error("model selection is unavailable for addressed subagent sessions");
 					const directory = models.directoryFor(session.sessionId);
 					const selection = selectionOf(directory.store.getSnapshot(), option.id);
 					if (selection === void 0) throw new Error("this provider's catalog failed to load — pick a model from a loaded group");
@@ -1069,9 +1067,14 @@ function apply(ctx) {
 		scope.slots.inject("conversation.input.model", () => scope.slots.register({
 			name: "conversation.input.model",
 			locale: NS,
+			children: {
+				"conversation.input.model.label": { kind: "single", scope: "session", inline: true },
+				"conversation.input.model.options": { kind: "list", scope: "session" },
+				"conversation.input.model.pane": { kind: "keyed", scope: "session" }
+			},
 			inject: (sessionId) => {
 				const directory = models.directoryFor(sessionId);
-				const available = sessions.subagentAddress(sessionId) === void 0;
+				const available = modelSelectable(sessions.subagentAddress(sessionId));
 				return {
 					available,
 					directory: directory.store,

@@ -18,25 +18,20 @@ var ModelDirectoryResolver = class extends _deepseek_ai_cordis.Service {
 	static inject = [
 		"sessions",
 		"remote",
-		"remote.session"
+		"remote.session", "remote.models", "remote.subagents"
 	];
 	live = { directories: /* @__PURE__ */ new Map() };
 	catalog;
-	/** Localized composer-block copy; this plugin owns the string it raises. */
-	blockReason;
-	/**
-	* @param ctx - owning root context (the service registers itself as `models`).
-	* @param config - the bound translator for this plugin's own dictionary.
-	*/
-	constructor(ctx, config) {
+	constructor(ctx) {
 		super(ctx, "modelDirectories");
-		this.blockReason = config.blockReason;
 		this.catalog = new ModelCatalogDirectory(ctx);
 		this.catalog.load().catch(() => {});
 		ctx.on("connection/reset", () => {
 			this.catalog.resetGeneration();
 			for (const directory of this.live.directories.values()) directory.resetConnected();
 		});
+		ctx.remote.$on("llm/models-updated", () => this.catalog.refresh());
+		ctx.remote.$on("credentials/record-updated", () => this.catalog.refresh());
 		ctx.remote.$on("llm/adapters-updated", () => {
 			this.catalog.refresh();
 		});
@@ -55,32 +50,18 @@ var ModelDirectoryResolver = class extends _deepseek_ai_cordis.Service {
 	*/
 	directoryFor(sessionId) {
 		const { live } = this;
-		const existing = live.directories.get(sessionId);
-		if (existing !== void 0) return existing;
 		const sessions = this.ctx.sessions;
 		const actx = sessions.scope(sessionId);
 		if (actx === void 0) throw new Error(`dsh-personal-model-picker: session "${String(sessionId)}" resolved no scope`);
 		const binding = sessions.binding(sessionId);
 		if (binding === void 0) throw new Error(`dsh-personal-model-picker: session "${String(sessionId)}" resolved no binding`);
-		const directory = new ModelDirectory(this.ctx.remote.session, sessionId, () => sessions.subagentAddress(sessionId) === void 0, this.catalog, binding.session.projections.faceOf("modelSelection"));
-		live.directories.set(sessionId, directory);
-		const conversation = this.ctx.get("conversation");
-		if (conversation !== void 0) {
-			const publish = () => {
-				conversation.blocks.set(sessionId, directory.store.getSnapshot().routable === false ? { reason: this.blockReason() } : void 0);
-			};
-			publish();
-			actx.effect(() => {
-				const stop = directory.store.subscribe(publish);
-				return () => {
-					stop();
-					conversation.blocks.set(sessionId, void 0);
-				};
-			}, "dsh-personal-model-picker: composer block");
-		}
+		const existing = live.directories.get(binding);
+		if (existing !== void 0) return existing;
+		const directory = new ModelDirectory(this.ctx.remote, sessionId, () => sessions.subagentAddress(sessionId), this.catalog, binding.session.projections.faceOf("modelSelection"));
+		live.directories.set(binding, directory);
 		actx.effect(() => () => {
 			directory.dispose();
-			live.directories.delete(sessionId);
+			live.directories.delete(binding);
 		}, "dsh-personal-model-picker: session directory");
 		return directory;
 	}
