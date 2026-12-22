@@ -12,6 +12,8 @@ dsh plugin --profile web add github:JuYueYe/dsh-personal-model-picker
 
 ## 改了什么
 
+1.3.1 修复了斜向穿过供应商列表时右栏误切的问题。悬停约 300 毫秒切换，向右移动时延后切换，离开供应商行即取消。点击和键盘聚焦仍然立即生效。
+
 它**替换**官方的模型入口，而不是叠加：bundle patch 先禁用官方 `ui-model-selection` 条目，再插入自己。相对官方，只有下面这些差异，功能语义保持一致。
 
 | # | 变更点 | 官方 | 本插件 |
@@ -32,7 +34,7 @@ dsh plugin --profile web add github:JuYueYe/dsh-personal-model-picker
 
 **版本与兼容**
 
-- 当前版本 1.3.0 面向 DSH 0.3.0-rc.3 起的 0.3 系列。0.2 系列请使用 v1.2.0。点击模型按钮后选择“模型”进入双栏，在左栏搜索供应商。智能体团队协作等扩展选项由宿主提供。
+- 当前版本 1.3.1 面向 DSH 0.3.0-rc.3 起的 0.3 系列。0.2 系列请使用 v1.2.0。点击模型按钮后选择“模型”进入双栏，在左栏搜索供应商。智能体团队协作等扩展选项由宿主提供。
 - 图标导出随核心版本改过名：0.1.5 时代是 `IconXxx14` / `IconXxx16`，`0.2.0-rc.2` 起统一为 `IconXxxRegular`。本插件按 `...Regular` 取名——名字对不上时图标取到 `undefined`，React 渲染 `<undefined />` 会抛错，座位项被槽机制除名（`abdicate`），表现为**模型入口整个消失**（而不是样式错乱）。换核时先核对 `@deepseek-ai/dsh-client-ui-primitives` 的实际导出。
 - 用词与官方对齐：`推理等级`（官方 `menu.effort`）。
 

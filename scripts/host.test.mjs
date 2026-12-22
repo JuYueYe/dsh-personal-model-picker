@@ -3,6 +3,18 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 
 const states = [];
+let now = 0;
+const timers = new Map();
+const clock = {
+  setTimeout(fn, delay) { timers.set(fn, now + delay); return fn; },
+  clearTimeout(fn) { timers.delete(fn); }
+};
+function advance(ms) {
+  now += ms;
+  for (const [fn, due] of timers) {
+    if (due <= now) { timers.delete(fn); fn(); }
+  }
+}
 let cursor, slot, component, address, request, factory;
 const jsx = (type, props) => ({ type, ...props });
 const react = {
@@ -25,7 +37,7 @@ function createSnapshotStore(value) {
   };
 }
 vm.runInNewContext(readFileSync(new URL('../dist/client.cjs', import.meta.url), 'utf8'), {
-  window: { __ModuleLoader__: { load(bundle) { factory = bundle.factory; } } }
+  window: { ...clock, __ModuleLoader__: { load(bundle) { factory = bundle.factory; } } }
 });
 const modules = {
   react, 'react/jsx-runtime': { jsx, jsxs: jsx },
@@ -46,7 +58,8 @@ const ctx = {
     $on() {}, session: { selectModel: capture }, subagents: { selectModelByUser: capture },
     models: { catalog: async () => ({ ok: true, value: {
       default: selection, failures: [],
-      groups: [{ id: 'a', name: 'Alpha', models: [{ id: 'one', name: 'One' }] }]
+      groups: [{ id: 'a', name: 'Alpha', models: [{ id: 'one', name: 'One' }] },
+        { id: 'b', name: 'Beta', models: [{ id: 'two', name: 'Two' }] }]
     } }) }
   },
   slots: { inject: (_, fn) => fn(), register(s, c) { slot = s; component = c; } }
@@ -75,6 +88,33 @@ render().children[0].onClick();
 render().children[0].onClick();
 menu()[0].children[0].onClick();
 assert.ok(menu().some(node => node?.className === 'personal-model-columns'));
+const columns = () => menu().find(node => node?.className === 'personal-model-columns').children;
+const [, providers, models] = columns();
+const [alpha, beta] = providers.children[0];
+const active = () => columns()[2].key;
+beta.onClick();
+assert.equal(active(), 'b');
+alpha.onMouseEnter({ clientX: 20, clientY: 65 });
+advance(170);
+alpha.onMouseMove({ clientX: 20, clientY: 53 });
+advance(180);
+alpha.onMouseMove({ clientX: 55, clientY: 52 });
+advance(200);
+assert.equal(active(), 'b');
+models.onMouseEnter();
+advance(500);
+assert.equal(active(), 'b');
+alpha.onMouseEnter({ clientX: 22, clientY: 53 });
+advance(299);
+assert.equal(active(), 'b');
+advance(1);
+assert.equal(active(), 'a');
+beta.onMouseEnter({ clientX: 32, clientY: 95 });
+beta.onMouseLeave();
+advance(400);
+assert.equal(active(), 'a');
+beta.onFocus();
+assert.equal(active(), 'b');
 await directory.select(selection);
 assert.equal(request.sessionId, 's');
 address = { mode: 'continuable' };

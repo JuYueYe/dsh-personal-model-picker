@@ -204,17 +204,32 @@ function ModelSelect({ locked, available, directory, load, select, t, renderSlot
 			moveFocus(event.key === "ArrowDown" ? 1 : -1);
 		}
 	};
-	/** Hover-intent delay: dragging the pointer diagonally from the provider column to the model
-	 * column crosses other provider rows; switching instantly would swap the list under the
-	 * cursor mid-travel. Clicking or focusing still switches immediately. */
-	const hoverTimer = (0, react.useRef)(0);
-	const schedulePane = (next) => {
-		window.clearTimeout(hoverTimer.current);
-		hoverTimer.current = window.setTimeout(() => setPane(next), 90);
+	// Wait through the initial vertical leg, then renew the grace period
+	// while the pointer advances toward the model column.
+	const hover = (0, react.useRef)(null);
+	const cancelHover = () => {
+		if (hover.current) window.clearTimeout(hover.current.timer);
+		hover.current = null;
 	};
-	(0, react.useEffect)(() => () => {
-		window.clearTimeout(hoverTimer.current);
-	}, []);
+	const activateProvider = (next) => {
+		cancelHover();
+		setPane(next);
+	};
+	const trackProvider = (next, x, y) => {
+		const previous = hover.current;
+		if (previous?.next === next) {
+			const dx = x - previous.x;
+			const dy = Math.abs(y - previous.y);
+			if (dx < 2 && dy < 5) return;
+		}
+		cancelHover();
+		const pending = { next, x, y };
+		hover.current = pending;
+		pending.timer = window.setTimeout(() => {
+			if (hover.current === pending) activateProvider(next);
+		}, 300);
+	};
+	(0, react.useEffect)(() => cancelHover, [open, pane, providerSearch, available]);
 	const onBlur = (event) => {
 		if (event.relatedTarget instanceof Node && (rootRef.current?.contains(event.relatedTarget) === true || menuRef.current?.contains(event.relatedTarget) === true)) return;
 		close();
@@ -398,7 +413,11 @@ function ModelSelect({ locked, available, directory, load, select, t, renderSlot
 											ref: itemRef(), title: group.name, type: "button", role: "menuitemradio", "aria-checked": providerSelected,
 											className: clsx(ModelSelect_module_css_default.option, providerActive && ModelSelect_module_css_default.selected),
 											style: { width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 8 },
-											onMouseEnter: () => { schedulePane(`model:${group.id}`); }, onFocus: () => { setPane(`model:${group.id}`); }, onClick: () => { setPane(`model:${group.id}`); },
+											onMouseEnter: (event) => trackProvider(`model:${group.id}`, event.clientX, event.clientY),
+											onMouseMove: (event) => trackProvider(`model:${group.id}`, event.clientX, event.clientY),
+											onMouseLeave: cancelHover,
+											onFocus: () => activateProvider(`model:${group.id}`),
+											onClick: () => activateProvider(`model:${group.id}`),
 											children: [(0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.optionCopy, style: { minWidth: 0 }, children: (0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.modelName, style: { whiteSpace: "normal", overflowWrap: "anywhere", textOverflow: "clip", lineHeight: "18px" }, children: group.name }) }), providerSelected && (0, react_jsx_runtime.jsx)("span", { className: ModelSelect_module_css_default.check, children: (0, react_jsx_runtime.jsx)(IconCheckOutlineRegular, {}) })]
 										}, group.id);
 									}),
@@ -408,6 +427,7 @@ function ModelSelect({ locked, available, directory, load, select, t, renderSlot
 							}),
 							activeGroup !== void 0 && (0, react_jsx_runtime.jsxs)("div", {
 								key: activeGroup.id,
+								onMouseEnter: cancelHover,
 								style: { gridColumn: 2, gridRow: "1 / 3", minWidth: 0, minHeight: 0, overflowY: "auto", overflowX: "hidden", padding: "0 0 2px 4px", borderLeft: "1px solid var(--dsw-alias-border-l1)" },
 								children: [(0, react_jsx_runtime.jsx)("div", { style: { position: "sticky", top: 0, background: "var(--dsw-alias-bg-layer-1)", padding: "4px 6px", height: 28, boxSizing: "border-box", color: "var(--dsw-alias-label-secondary)", fontSize: 12, fontWeight: 600 }, children: t("menu.model") }), activeGroup.models.map((model) => {
 									const selected = state.current?.provider === activeGroup.id && state.current.model === model.id;
